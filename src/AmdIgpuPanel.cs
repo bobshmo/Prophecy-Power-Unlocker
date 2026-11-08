@@ -79,7 +79,7 @@ internal sealed class AmdIgpuPanel : UserControl
         _smuControls.Controls.Add(new Label
         {
             Text = "Independent of ADLX manual tuning. 800 MHz was observed working on this laptop. " +
-                "400–1600 MHz are application test bounds. Factory range and complete zero-request reset semantics remain unverified. " +
+                "400–1600 MHz are application test bounds. Factory clock restoration requires a Windows restart. " +
                 "The iGPU Curve Optimizer neutral request was rejected on the tested firmware.",
             ForeColor = Color.White,
             AutoSize = true, MaximumSize = new Size(900, 0)
@@ -90,7 +90,7 @@ internal sealed class AmdIgpuPanel : UserControl
             BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White
         };
         var apply = new Button { Text = "Apply GFX request", AutoSize = true };
-        var zero = new Button { Text = "Send zero GFX request", AutoSize = true };
+        var zero = new Button { Text = "Restart Windows for factory clocks", AutoSize = true, Enabled = false };
         foreach (var button in new[] { apply, zero })
         {
             button.BackColor = Color.FromArgb(48, 56, 70);
@@ -111,7 +111,7 @@ internal sealed class AmdIgpuPanel : UserControl
             });
         }
         apply.Click += async (_, _) => await Send((int)frequency.Value);
-        zero.Click += async (_, _) => await Send(0);
+        // Zero is not exposed as a reset: loaded telemetry did not return to the factory baseline.
     }
     private async Task Run(Func<Task> operation)
     {

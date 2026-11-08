@@ -19,3 +19,18 @@ Observed controlled test:
 5. No causal CPU/dGPU performance benefit or lower total energy consumption has been established by this test. Zero-request factory restoration remains unverified.
 
 The experimental UI is restricted by AMD vendor CPUID and family26/model96. Application bounds are 400–1600 MHz, not discovered firmware limits. Only800 MHz has runtime confirmation. The UI exposes driver clock readings separately and does not autoapply on startup.
+
+## Combined-load comparison, 2026-11-08
+
+A post-restart baseline was compared with fixed 600, 800 and 1000 MHz iGPU requests while CPU-Z stress and FurMark ran together. Each frame capture lasted45 seconds and CPU sensor capture lasted60 seconds. Fixed-request telemetry matched each requested clock. This benchmark measured FurMark presentations and CPU effective clocks. CPU-Z benchmark scores were not recorded.
+
+| Request | Rendered FPS | Slowest1% average FPS | Average CPU effective MHz |
+| --- | ---: | ---: | ---: |
+| Factory, after restart |128.69|43.95|2857|
+|600 MHz|128.56|42.09|2937|
+|800 MHz|128.14|37.40|3009|
+|1000 MHz|128.58|39.51|2989|
+
+The single runs show no meaningful average-FPS improvement from fixed clocks. The factory run had the strongest frame-time lows. CPU effective clocks increased slightly, but this does not establish a CPU throughput or Fortnite performance gain. GPU temperatures averaged85–86 C and peaks reached87–88 C. Thermal and run-to-run variability remain limitations.
+
+A zero request followed by another loaded capture returned127.71 FPS,40.49 slowest1% FPS, and ADLX reported0 MHz for the iGPU throughout. This does not validate factory restoration. The zero-request button was removed from the experimental UI and Windows restart remains the restore procedure.

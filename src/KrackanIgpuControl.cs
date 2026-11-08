@@ -46,7 +46,7 @@ internal static class KrackanIgpuControl
             if (status != RyzenSmu.SmuStatus.Ok)
                 throw new InvalidOperationException("Krackan GFX request rejected: " + status);
             string message = megahertz == 0 ?
-                "Zero GFX request accepted. Dynamic clocks were observed locally after this request. Restart Windows to guarantee a fresh firmware policy." :
+                "Zero GFX request accepted, but loaded AMD telemetry did not return to the factory baseline. Restart Windows to restore firmware policy." :
                 "SMU accepted a " + megahertz + " MHz GFX request. Check the live AMD clock reading. This request is not saved for startup.";
             NvpwrControlBlackwell.AppLog.Write(message);
             return message;

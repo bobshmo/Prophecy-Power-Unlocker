@@ -15,7 +15,7 @@
     <AssemblyName>Prophecy Power Unlocker</AssemblyName>
     <Product>Prophecy Power Unlocker</Product>
     <AssemblyTitle>Prophecy Power Unlocker</AssemblyTitle>
-    <Version>1.3.0-amd.2</Version>
+    <Version>1.3.0-amd.3</Version>
   </PropertyGroup>
   <ItemGroup>
     <None Include="..\lib\AmdIgpuBridge.exe" Link="AmdIgpuBridge.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
