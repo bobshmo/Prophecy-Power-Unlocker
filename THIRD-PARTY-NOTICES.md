@@ -32,3 +32,7 @@ NuGet package `LLT.NvAPIWrapper.Net` 1.1.24-pre.38, by Soroush Falahati and Leno
 [mVolt](https://github.com/b00nz/mVolt) is a separate application by b00nz. It is not included in this repository or release ZIP; the optional downloader fetches the official release unchanged and verifies its asset digest. User profiles are not distributed.
 
 The portable ZIP includes unmodified `nvflashb.exe` from [WillyBilly06/NVFLASH release Release](https://github.com/WillyBilly06/NVFLASH/releases/tag/Release), described upstream as a patched Blackwell-compatible NVIDIA NVFlash. The build verifies its SHA256. Provenance is in `docs/NVFLASH-PROVENANCE.txt`; the upstream LICENSE is reproduced in `licenses/NVFLASH-UPSTREAM-LICENSE.txt`. The upstream README describes MIT while that LICENSE contains GPLv3; no blanket license or independent authorship of NVIDIA-derived binary code is asserted here. The app uses it for ROM dumps and explicit user-confirmed flashing. No GPU ROMs, installed NVIDIA driver binaries, personal profiles or private validation caches are included.
+
+## AMD ADLX integration
+
+The AMD iGPU bridge is built against AMD's official [ADLX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/ADLX). Its exact source revision is recorded in native/AmdIgpu/ADLX-REVISION.txt. AMD SDK helper source is compiled into the bridge. The SDK agreement is included as licenses/ADLX-SDK-License.pdf. The AMD driver and amdadlx64.dll are supplied by the user's installed AMD graphics driver.

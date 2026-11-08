@@ -8,6 +8,7 @@ internal sealed class SuiteForm : Form
     private readonly MainForm _victus;
     private readonly NvpwrControlBlackwell.MainForm _nvidia;
     private readonly MvoltPanel _mvolt = new();
+    private readonly AmdIgpuPanel _amdIgpu = new();
     private bool _fanBusy, _updatingFan;
     public SuiteForm(string? captureDirectory = null)
     {
@@ -58,6 +59,7 @@ internal sealed class SuiteForm : Form
             _victus.TopLevel=false; _victus.FormBorderStyle=FormBorderStyle.None;
             _nvidia.AddUnifiedPage("victus","CPU / HP",_victus); _victus.Show();
         }
+        _nvidia.AddUnifiedPage("amdIgpu", "AMD iGPU", _amdIgpu);
         _nvidia.AddUnifiedPage("profiles","Profiles",_mvolt);
         _victus.OpenNvidiaRequested+=()=>_nvidia.SelectUnifiedPage("power");
         _nvidia.Show();
@@ -68,7 +70,7 @@ internal sealed class SuiteForm : Form
         if (captureDirectory != null) Shown += async (_, _) =>
         {
             Directory.CreateDirectory(captureDirectory);
-            string[] pages={"power","tuning","telemetry","compatibility","victus","profiles"};
+            string[] pages={"power","tuning","telemetry","compatibility","victus","amdIgpu","profiles"};
             for (int i = 0; i < pages.Length; i++)
             {
                 _nvidia.SelectUnifiedPage(pages[i]); await Task.Delay(200);
@@ -79,7 +81,7 @@ internal sealed class SuiteForm : Form
         };
         FormClosing += (_, e) =>
         {
-            if (_fanBusy || _mvolt.Busy || _victus.OperationBusy || _nvidia.OperationBusy) { e.Cancel = true; return; }
+            if (_amdIgpu.Busy || _fanBusy || _mvolt.Busy || _victus.OperationBusy || _nvidia.OperationBusy) { e.Cancel = true; return; }
             _nvidia.CloseForSuite(); _victus.Close();
         };
     }
