@@ -5,6 +5,8 @@ internal sealed class AmdIgpuPanel : UserControl
     private readonly ComboBox _adapters = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 440 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(900, 0) };
     private readonly FlowLayoutPanel _rows = new() { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+    private readonly Label _metrics = new() { AutoSize = true };
+    private readonly FlowLayoutPanel _smuControls = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown };
     private readonly Button _refresh = new() { Text = "Detect AMD iGPUs", AutoSize = true };
     private readonly Button _restore = new() { Text = "Restore AMD factory tuning", AutoSize = true };
     private AmdIgpuAdapter[] _detected = [];
@@ -38,9 +40,11 @@ internal sealed class AmdIgpuPanel : UserControl
         });
         content.Controls.Add(_refresh);
         content.Controls.Add(_adapters);
+        content.Controls.Add(_metrics);
         content.Controls.Add(_rows);
         content.Controls.Add(_restore);
         content.Controls.Add(_status);
+        content.Controls.Add(_smuControls);
         Controls.Add(content);
         _restore.Enabled = false;
         _refresh.Click += async (_, _) => await Run(async () => await RefreshAdapters());
@@ -59,21 +63,67 @@ internal sealed class AmdIgpuPanel : UserControl
                 await RefreshAdapters();
             });
         };
+        CreateSmuControls();
         _status.Text = "Reading AMD adapter capabilities…";
         Load += async (_, _) => await Run(RefreshAdapters);
     }
 
+    private void CreateSmuControls()
+    {
+        if (!KrackanIgpuControl.IsKrackan()) return;
+        _smuControls.Controls.Add(new Label
+        {
+            Text = "Experimental Krackan SMU graphics clock",
+            ForeColor = Color.White, Font = new Font("Segoe UI", 12), AutoSize = true, Margin = new Padding(3, 24, 3, 8)
+        });
+        _smuControls.Controls.Add(new Label
+        {
+            Text = "Independent of ADLX manual tuning. 800 MHz was observed working on this laptop. " +
+                "400–1600 MHz are application test bounds. Factory range and complete zero-request reset semantics remain unverified. " +
+                "The iGPU Curve Optimizer neutral request was rejected on the tested firmware.",
+            ForeColor = Color.White,
+            AutoSize = true, MaximumSize = new Size(900, 0)
+        });
+        var frequency = new NumericUpDown
+        {
+            Minimum = 400, Maximum = 1600, Increment = 25, Value = 800, Width = 120,
+            BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White
+        };
+        var apply = new Button { Text = "Apply GFX request", AutoSize = true };
+        var zero = new Button { Text = "Send zero GFX request", AutoSize = true };
+        foreach (var button in new[] { apply, zero })
+        {
+            button.BackColor = Color.FromArgb(48, 56, 70);
+            button.ForeColor = Color.White;
+            button.FlatStyle = FlatStyle.Flat;
+        }
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        row.Controls.AddRange([frequency, apply, zero]);
+        _smuControls.Controls.Add(row);
+        async Task Send(int value)
+        {
+            await Run(async () =>
+            {
+                string result = await Task.Run(() => KrackanIgpuControl.Apply(value));
+                await Task.Delay(1200);
+                await RefreshAdapters();
+                _status.Text = result;
+            });
+        }
+        apply.Click += async (_, _) => await Send((int)frequency.Value);
+        zero.Click += async (_, _) => await Send(0);
+    }
     private async Task Run(Func<Task> operation)
     {
         if (Busy) return;
         Busy = true;
-        _refresh.Enabled = _adapters.Enabled = _rows.Enabled = _restore.Enabled = false;
+        _refresh.Enabled = _adapters.Enabled = _rows.Enabled = _restore.Enabled = _smuControls.Enabled = false;
         try { await operation(); }
         catch (Exception error) { _status.Text = SafeError.Describe(error); }
         finally
         {
             Busy = false;
-            _refresh.Enabled = _adapters.Enabled = _rows.Enabled = true;
+            _refresh.Enabled = _adapters.Enabled = _rows.Enabled = _smuControls.Enabled = true;
             _restore.Enabled = Selected?.Controls.Values.Any(c => c.Supported) == true;
         }
     }
@@ -97,6 +147,7 @@ internal sealed class AmdIgpuPanel : UserControl
         while (_rows.Controls.Count > 0) _rows.Controls[0].Dispose();
         var selected = Selected;
         if (selected == null) return;
+        _metrics.Text = selected.ClockMHz.HasValue ? "Live AMD graphics clock " + selected.ClockMHz + " MHz" : "AMD clock telemetry unavailable.";
         var labels = new[] {
             ("minClock", "Minimum graphics clock", "MHz"),
             ("maxClock", "Maximum graphics clock", "MHz"),

@@ -12,7 +12,7 @@ internal sealed record AmdIgpuControl(bool Supported, int Value, int Minimum, in
             throw new ArgumentOutOfRangeException(nameof(value), "Value must match the AMD driver-reported range and step.");
     }
 }
-internal sealed record AmdIgpuAdapter(int Id, string Name, Dictionary<string, AmdIgpuControl> Controls);
+internal sealed record AmdIgpuAdapter(int Id, string Name, Dictionary<string, AmdIgpuControl> Controls, int? ClockMHz = null, int? VoltageMv = null, double? PowerW = null);
 internal sealed record AmdIgpuScan(AmdIgpuAdapter[] Adapters);
 
 internal static class AmdIgpuBackend

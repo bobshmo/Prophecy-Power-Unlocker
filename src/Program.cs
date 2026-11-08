@@ -13,7 +13,7 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--self-test")
         {
             NvpwrControlBlackwell.DriverValidationGuard.Test();
-            NvpwrControlBlackwell.F7ContributionReadback.Test(); NvpwrControlBlackwell.NvApiTuner.TestCurveControlMapping(); AmdIgpuBackend.TestRanges(); SafeErrorTests.Run(); CurrentGpuPower.TestRouting(); HpPlatform.TestCurrentGuard(); GpuDetectionTests.Run(); Omen115RomTests.Run(); PcfRange.Test(); FirmwareTests.Run(); TppCalibrationTests.Run(); PcfGpuTesterTests.Run(); PcfBaselineTests.Run(); PcfControllerDiscoveryTests.Run(); PlatformPowerTransactionTests.Run(); GpuLoadVerificationTests.Run(); NvpwrControlBlackwell.MainForm.TestPowerTargetRetention();
+            NvpwrControlBlackwell.F7ContributionReadback.Test(); NvpwrControlBlackwell.NvApiTuner.TestCurveControlMapping(); KrackanIgpuControl.Test(); AmdIgpuBackend.TestRanges(); SafeErrorTests.Run(); CurrentGpuPower.TestRouting(); HpPlatform.TestCurrentGuard(); GpuDetectionTests.Run(); Omen115RomTests.Run(); PcfRange.Test(); FirmwareTests.Run(); TppCalibrationTests.Run(); PcfGpuTesterTests.Run(); PcfBaselineTests.Run(); PcfControllerDiscoveryTests.Run(); PlatformPowerTransactionTests.Run(); GpuLoadVerificationTests.Run(); NvpwrControlBlackwell.MainForm.TestPowerTargetRetention();
             var good = new CpuSettings(54, 71, 54, 54, 54, 95);
             good.Validate();
             new CpuSettings(45, 45, 45, 45, 45, 100).Validate();

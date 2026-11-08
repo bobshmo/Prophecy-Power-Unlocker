@@ -74,6 +74,10 @@ internal sealed class SuiteForm : Form
             for (int i = 0; i < pages.Length; i++)
             {
                 _nvidia.SelectUnifiedPage(pages[i]); await Task.Delay(200);
+                if (pages[i] == "amdIgpu")
+                {
+                    for (int attempt = 0; attempt < 200 && _amdIgpu.Busy; attempt++) await Task.Delay(50);
+                }
                 using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
                 DrawToBitmap(bitmap, ClientRectangle); bitmap.Save(Path.Combine(captureDirectory, $"suite-{i}.png"));
             }

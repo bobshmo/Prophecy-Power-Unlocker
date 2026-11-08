@@ -1,5 +1,6 @@
 #include "SDK/ADLXHelper/Windows/Cpp/ADLXHelper.h"
 #include "SDK/Include/IGPUTuning.h"
+#include "SDK/Include/IPerformanceMonitoring.h"
 #include "SDK/Include/IGPUManualGFXTuning.h"
 #include "SDK/Include/IGPUManualPowerTuning.h"
 #include <Windows.h>
@@ -140,7 +141,22 @@ int main(int argc, char** argv) {
             }
             if(!first) std::cout << ",";
             first=false;
-            std::cout << "{\"id\":" << id << ",\"name\":" << quoted(name) << ",\"controls\":{";
+                        IADLXPerformanceMonitoringServicesPtr monitoring;
+            IADLXGPUMetricsPtr metrics;
+            int clock = 0, voltage = 0;
+            double watts = 0;
+            bool clockValid = false, voltageValid = false, powerValid = false;
+            if (ADLX_SUCCEEDED(helper.GetSystemServices()->GetPerformanceMonitoringServices(&monitoring)) &&
+                ADLX_SUCCEEDED(monitoring->GetCurrentGPUMetrics(gpu, &metrics))) {
+                clockValid = ADLX_SUCCEEDED(metrics->GPUClockSpeed(&clock));
+                voltageValid = ADLX_SUCCEEDED(metrics->GPUVoltage(&voltage));
+                powerValid = ADLX_SUCCEEDED(metrics->GPUPower(&watts));
+            }
+            std::cout << "{\"id\":" << id << ",\"name\":" << quoted(name)
+                << ",\"clockMHz\":" << (clockValid ? std::to_string(clock) : "null")
+                << ",\"voltageMv\":" << (voltageValid ? std::to_string(voltage) : "null")
+                << ",\"powerW\":" << (powerValid ? std::to_string(watts) : "null")
+                << ",\"controls\":{";
             for(int c=0;c<4;c++){if(c)std::cout<<",";emit(controls[c]);}
             std::cout << "}}";
         }
@@ -152,5 +168,3 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
-
-
