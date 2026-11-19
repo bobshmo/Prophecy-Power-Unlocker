@@ -19,3 +19,20 @@ The neutral all-core request returned Failed through MP1 0x4C and PSMU 0x5D. Neu
 The UI therefore requires the explicit Test / restore CPU CO (0) action to succeed before enabling the offset editor and Apply. On the tested laptop this neutral test is rejected and the offset editor remains disabled. No nonzero CPU CO was written. A different firmware may accept the same documented path, but runtime acceptance must be checked.
 
 CPU / HP Restore Defaults attempts CPU CO zero after a successful CO request in the current app session. Use the explicit zero action to test or restore a supported configuration after reopening the app. Firmware CO readback is unavailable.
+
+## Direct comparison with the downloaded UXTU backend
+
+The downloaded Universal x86 Tuning Utility assembly identifies as26.0.4.0, SHA2563DD3E4EA04D53189563831204BF72A3794856B1E3DE8F0707CE183BBAB4E943F. A private diagnostic helper loaded that assembly's own PawnIo and RyzenSMU transport with its bundled signed RyzenSMU.bin. It did not run the UXTU application startup routine.
+
+UXTU's own transport returned these results for the same neutral requests:
+- PSMU0xE1 options query returned OK, raw response register0x01, all output arguments zero.
+- MP10x4C all-core CO zero returned FAILED, raw response register0xFF. The message register read back0x4C.
+- PSMU0x5D all-core CO zero returned FAILED, raw response register0xFF. The message register read back0x5D.
+
+The matching message registers and successful raw reads establish that the requests reached the firmware rather than failing only in Prophecy's transport. This comparison only tested neutral zero. It does not establish every nonzero request's outcome or the underlying firmware policy responsible for rejection.
+
+Targeted decompilation of the downloaded SMUCommands.applySettings shows that it discards returned SendMp1/SendRsmu statuses, dispatches duplicate mappings concurrently with shared arguments, and waits for task completion. The translator catches command exceptions. Consequently, remembered UI values alone are not proof that CO applied.
+
+Current upstream UXTU source has improved sequential alternatives and fresh argument copies. Prophecy uses the same all-core command pair, mailbox addresses and signed20-bit encoding. The upstream Krackan CO path has no automatic enable-OC or feature-mask preamble. The separate manual-OC enable setting excludes Krackan and occurs later in preset command construction.
+
+Private runtime evidence is retained in work/uxtu-native-backend-co-comparison.json. No nonzero CPU CO was applied by this investigation.
