@@ -13,7 +13,7 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--self-test")
         {
             NvpwrControlBlackwell.DriverValidationGuard.Test();
-            NvpwrControlBlackwell.F7ContributionReadback.Test(); NvpwrControlBlackwell.NvApiTuner.TestCurveControlMapping(); KrackanIgpuControl.Test(); AmdIgpuBackend.TestRanges(); SafeErrorTests.Run(); CurrentGpuPower.TestRouting(); HpPlatform.TestCurrentGuard(); GpuDetectionTests.Run(); Omen115RomTests.Run(); PcfRange.Test(); FirmwareTests.Run(); TppCalibrationTests.Run(); PcfGpuTesterTests.Run(); PcfBaselineTests.Run(); PcfControllerDiscoveryTests.Run(); PlatformPowerTransactionTests.Run(); GpuLoadVerificationTests.Run(); NvpwrControlBlackwell.MainForm.TestPowerTargetRetention();
+            NvpwrControlBlackwell.F7ContributionReadback.Test(); NvpwrControlBlackwell.NvApiTuner.TestCurveControlMapping(); CpuCurveOptimizer.Test(); KrackanIgpuControl.Test(); AmdIgpuBackend.TestRanges(); SafeErrorTests.Run(); CurrentGpuPower.TestRouting(); HpPlatform.TestCurrentGuard(); GpuDetectionTests.Run(); Omen115RomTests.Run(); PcfRange.Test(); FirmwareTests.Run(); TppCalibrationTests.Run(); PcfGpuTesterTests.Run(); PcfBaselineTests.Run(); PcfControllerDiscoveryTests.Run(); PlatformPowerTransactionTests.Run(); GpuLoadVerificationTests.Run(); NvpwrControlBlackwell.MainForm.TestPowerTargetRetention();
             var good = new CpuSettings(54, 71, 54, 54, 54, 95);
             good.Validate();
             new CpuSettings(45, 45, 45, 45, 45, 100).Validate();
@@ -30,6 +30,13 @@ internal static class Program
                 }
             }
             if (good.Fast != 71 || good.Stapm != 54) throw new Exception("Independent settings were lost.");
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--read-tuning")
+        {
+            File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(
+                NvpwrControlBlackwell.NvApiTuner.Probe(false),
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
             return;
         }
         if (args.Length == 2 && args[0] == "--read-platform-policy") { File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(NvpwrControlBlackwell.PlatformPolicyEvidence.Read(), new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); return; }
@@ -191,6 +198,41 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         _log.BackColor = Color.FromArgb(12, 14, 19); _log.ForeColor = Color.Gainsboro;
         _log.Font = new Font("Consolas", 9); _log.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
         Controls.Add(_log);
+        AutoScroll = true;
+        AutoScrollMinSize = new Size(960, 900);
+        var coPanel = Card("CPU CURVE OPTIMIZER", 24, 690, 912, 170);
+        var co = new NumericUpDown
+        {
+            Minimum = -30, Maximum = 30, Value = 0, Increment = 1,
+            Location = new Point(250, 48), Width = 100,
+            BackColor = Color.FromArgb(18, 21, 28), ForeColor = Color.White
+        };
+        LabelAt(coPanel, "All-core CPU CO (steps)", 16, 50, 225, 28);
+        var applyCo = new Button { Text = "Apply CPU CO", Location = new Point(370, 44), Width = 150, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
+        var resetCo = new Button { Text = "Restore CPU CO (0)", Location = new Point(535, 44), Width = 180, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
+        bool coSupported = KrackanIgpuControl.IsKrackan();
+        co.Enabled = applyCo.Enabled = resetCo.Enabled = coSupported;
+        coPanel.Controls.AddRange([co, applyCo, resetCo]);
+        applyCo.Tag = resetCo.Tag = coSupported;
+        _buttons.Add(applyCo); _buttons.Add(resetCo);
+        LabelAt(coPanel, coSupported ?
+            "Negative values shift the CPU curve down. CO steps are not millivolts. Stability requires workload testing." :
+            "CPU CO is currently restricted to AMD Krackan family 26 model 96.", 16, 90, 870, 28, 9);
+        var coStatus = new Label { Text = "CPU CO applies only when requested. Current firmware offset is unknown.",
+            ForeColor = Color.Gainsboro, AutoSize = false, Bounds = new Rectangle(16, 120, 870, 40) };
+        coPanel.Controls.Add(coStatus);
+        async Task SendCo(int value)
+        {
+            if (_preview) return;
+            await Run(async () =>
+            {
+                string result = await Task.Run(() => CpuCurveOptimizer.Apply(value));
+                coStatus.Text = result;
+                Log(result);
+            });
+        }
+        applyCo.Click += async (_, _) => await SendCo((int)co.Value);
+        resetCo.Click += async (_, _) => { await SendCo(0); co.Value = 0; };
         _keep.CheckedChanged += (_, _) => { if (!_keep.Checked) { _timer.Stop(); _held = null; Log("CPU reapply stopped."); } };
         _timer.Tick += async (_, _) =>
         {
@@ -272,6 +314,11 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         int[] defaults = { 45, 45, 45, 45, 45, 100 };
         for (int i = 0; i < 6; i++) _cpu[i].Value = defaults[i];
         try { await ApplyCpu(); } catch (Exception ex) { failures.Add("CPU restore: " + SafeError.Describe(ex)); }
+        if (KrackanIgpuControl.IsKrackan())
+        {
+            try { Log(await Task.Run(() => CpuCurveOptimizer.Apply(0))); }
+            catch (Exception ex) { failures.Add("CPU CO restore: " + SafeError.Describe(ex)); }
+        }
         _gpu.Value = 100; _plgpu.Value = 35; _hpPl.Checked = true; _hpcm.Checked = false; _useNvp.Checked = false;
         try { Log(await Task.Run(() => PlatformPowerTransaction.RestoreHpDefaults(() => ApplyHpState(35, false)))); }
         catch (Exception ex) { failures.Add("HP/PCF restore: " + SafeError.Describe(ex)); }
@@ -290,7 +337,7 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         foreach (var button in _buttons) button.Enabled = false;
         try { await action(); }
         catch (Exception ex) { Log("ERROR: " + SafeError.Describe(ex)); }
-        finally { _busy = false; UseWaitCursor = false; foreach (var button in _buttons) button.Enabled = true; }
+        finally { _busy = false; UseWaitCursor = false; foreach (var button in _buttons) button.Enabled = button.Tag is not false; }
     }
     private void Log(string text) => _log.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}");
     private Panel Card(string title, int x, int y, int width, int height)

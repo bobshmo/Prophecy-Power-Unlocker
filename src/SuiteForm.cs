@@ -80,6 +80,15 @@ internal sealed class SuiteForm : Form
                 }
                 using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
                 DrawToBitmap(bitmap, ClientRectangle); bitmap.Save(Path.Combine(captureDirectory, $"suite-{i}.png"));
+                if (pages[i] == "victus")
+                {
+                    _victus.AutoScrollPosition = new Point(0, 600);
+                    await Task.Delay(100);
+                    using var coBitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
+                    DrawToBitmap(coBitmap, ClientRectangle);
+                    coBitmap.Save(Path.Combine(captureDirectory, "cpu-curve-optimizer.png"));
+                    _victus.AutoScrollPosition = Point.Empty;
+                }
             }
             Close();
         };
