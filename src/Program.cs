@@ -209,16 +209,18 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         };
         LabelAt(coPanel, "All-core CPU CO (steps)", 16, 50, 225, 28);
         var applyCo = new Button { Text = "Apply CPU CO", Location = new Point(370, 44), Width = 150, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
-        var resetCo = new Button { Text = "Restore CPU CO (0)", Location = new Point(535, 44), Width = 180, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
+        var resetCo = new Button { Text = "Test / restore CPU CO (0)", Location = new Point(535, 44), Width = 230, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
         bool coSupported = KrackanIgpuControl.IsKrackan();
-        co.Enabled = applyCo.Enabled = resetCo.Enabled = coSupported;
+        co.Enabled = applyCo.Enabled = false;
+        resetCo.Enabled = coSupported;
         coPanel.Controls.AddRange([co, applyCo, resetCo]);
-        applyCo.Tag = resetCo.Tag = coSupported;
+        applyCo.Tag = false;
+        resetCo.Tag = coSupported;
         _buttons.Add(applyCo); _buttons.Add(resetCo);
         LabelAt(coPanel, coSupported ?
             "Negative values shift the CPU curve down. CO steps are not millivolts. Stability requires workload testing." :
             "CPU CO is currently restricted to AMD Krackan family 26 model 96.", 16, 90, 870, 28, 9);
-        var coStatus = new Label { Text = "CPU CO applies only when requested. Current firmware offset is unknown.",
+        var coStatus = new Label { Text = "Test / restore zero to check firmware acceptance and enable offsets. Current firmware offset is unknown.",
             ForeColor = Color.Gainsboro, AutoSize = false, Bounds = new Rectangle(16, 120, 870, 40) };
         coPanel.Controls.Add(coStatus);
         async Task SendCo(int value)
@@ -226,9 +228,20 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
             if (_preview) return;
             await Run(async () =>
             {
-                string result = await Task.Run(() => CpuCurveOptimizer.Apply(value));
-                coStatus.Text = result;
-                Log(result);
+                try
+                {
+                    string result = await Task.Run(() => CpuCurveOptimizer.Apply(value));
+                    coStatus.Text = result;
+                    co.Enabled = true;
+                    applyCo.Tag = true;
+                    Log(result);
+                }
+                catch (Exception error)
+                {
+                    coStatus.Text = SafeError.Describe(error);
+                    if (value == 0) { co.Enabled = false; applyCo.Tag = false; }
+                    throw;
+                }
             });
         }
         applyCo.Click += async (_, _) => await SendCo((int)co.Value);
@@ -314,7 +327,7 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         int[] defaults = { 45, 45, 45, 45, 45, 100 };
         for (int i = 0; i < 6; i++) _cpu[i].Value = defaults[i];
         try { await ApplyCpu(); } catch (Exception ex) { failures.Add("CPU restore: " + SafeError.Describe(ex)); }
-        if (KrackanIgpuControl.IsKrackan())
+        if (CpuCurveOptimizer.RequestAccepted)
         {
             try { Log(await Task.Run(() => CpuCurveOptimizer.Apply(0))); }
             catch (Exception ex) { failures.Add("CPU CO restore: " + SafeError.Describe(ex)); }
