@@ -22,6 +22,8 @@ namespace NvpwrControlBlackwell
         private static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool FreeLibrary(IntPtr hModule);
+        [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleExW", SetLastError = true)]
+        private static extern bool GetModuleHandleEx(uint flags, IntPtr address, out IntPtr module);
 
         private static readonly object SessionLock = new object();
         private bool _locked, _initialized;
@@ -93,6 +95,10 @@ namespace NvpwrControlBlackwell
                 Marshal.FreeHGlobal(handles);
             }
 
+            // Older drivers keep NVAPI in the system nvapi64.dll rather than a
+            // separate nvapi64_impl.dll. Resolve the initialized API's owner,
+            // never an arbitrary DLL with a matching name from disk.
+            GetModuleHandleEx(0x00000004 | 0x00000002, initPtr, out IntPtr initOwner);
             foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
             {
                 if (m.ModuleName.Equals("nvapi64_impl.dll", StringComparison.OrdinalIgnoreCase))
@@ -106,11 +112,39 @@ namespace NvpwrControlBlackwell
 
             if (ImplBase == IntPtr.Zero)
             {
-                error = "nvapi64_impl.dll was not found in the current process.";
-                return false;
+                foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
+                {
+                    if (IsLegacyImplementation(m.ModuleName, m.BaseAddress, _shim, initOwner))
+                    {
+                        ImplPath = m.FileName;
+                        ImplBase = m.BaseAddress;
+                        ImplHash = SystemProbe.Sha256File(m.FileName);
+                        break;
+                    }
+                }
+                if (ImplBase == IntPtr.Zero)
+                {
+                    error = "The loaded NVIDIA implementation module could not be identified from its API entry point.";
+                    return false;
+                }
             }
 
             return true;
+        }
+
+        internal static bool IsLegacyImplementation(string name, IntPtr module, IntPtr shim, IntPtr owner) =>
+            module != IntPtr.Zero && module == shim && module == owner &&
+            name.Equals("nvapi64.dll", StringComparison.OrdinalIgnoreCase);
+
+        internal static void TestImplementationSelection()
+        {
+            IntPtr a = new IntPtr(0x10000), b = new IntPtr(0x20000);
+            if (!IsLegacyImplementation("NVAPI64.DLL", a, a, a) ||
+                IsLegacyImplementation("nvapi64.dll", a, a, b) ||
+                IsLegacyImplementation("nvapi64.dll", b, a, b) ||
+                IsLegacyImplementation("other.dll", a, a, a) ||
+                IsLegacyImplementation("nvapi64.dll", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
+                throw new InvalidOperationException("Legacy NVAPI module identity checks failed.");
         }
 
         public GpuBufferDelegate GetGpuBuffer(uint id)

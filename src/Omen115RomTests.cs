@@ -22,6 +22,10 @@ internal static class Omen115RomTests
             if(VbiosResolver.ResolveFromRom(file,GpuProfiles.Detect("RTX 5070 Ti Laptop",other),"fixture",other).Resolved)throw new Exception("HP variant was applied to an unreviewed board.");
             bytes[0x46]=0x19;bytes[0x47]=0x2D;File.WriteAllBytes(file,bytes);
             if(VbiosResolver.ResolveFromRom(file,GpuProfiles.Detect("RTX 5070 Ti Laptop",pci),"fixture",pci).Resolved)throw new Exception("Wrong ROM device accepted.");
+            bytes[0x46]=0x58;bytes[0x47]=0x2F;Array.Clear(bytes,table,0x400);File.WriteAllBytes(file,bytes);
+            var failed=VbiosResolver.ResolveFromRom(file,GpuProfiles.Detect("RTX 5070 Ti Laptop",pci),"missing-power-fixture",pci);
+            var diagnostic=VbiosResolver.ResolveKnownOrCache(GpuProfiles.Detect("RTX 5070 Ti Laptop",pci),"missing-power-fixture",pci);
+            if(failed.Resolved||diagnostic.Resolved||diagnostic.RomImageCount!=1||diagnostic.MatchingRomImageCount!=1||diagnostic.CandidateCount!=0||!diagnostic.Reason.Contains("No qualifying"))throw new Exception("Failed ROM scan counts were lost or trusted.");
         }finally{Environment.SetEnvironmentVariable("PROPHECY_STATE_DIR",previous);Directory.Delete(folder,true);}
     }
 }

@@ -2,7 +2,7 @@
 
 > **Experimental hardware tuning — use at your own risk.** Changing power, voltage, clocks, platform controls or firmware can cause instability, data loss or permanent hardware damage. Accepted settings do not prove safe or supported operation, and an unlock or performance gain is not guaranteed. Provided without warranty to the extent permitted by law. Read the [legal and hardware-risk notices](LEGAL.md) and [third-party license notices](THIRD-PARTY-NOTICES.md) before use. This is an independent project, not endorsed by NVIDIA or HP.
 
-Version 1.2.9 includes corrected V/F curve anchor mapping and readback checks, NVAPI error-reporting fixes, and updated HP/PCF recovery and calibration controls. See the [release notes](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/tag/v1.2.9).
+Version 1.3.0 combines compatibility fixes through compat.4 with the compat.6 RTX 4050 ROM support, HP MUX controls, isolated NVIDIA restart helper, and AMD iGPU/CPU controls. **Compat.5 driver ABI detection and legacy 5xx packet transport are excluded.** See the [release notes](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/tag/v1.3.0).
 
 ## Resolving an unknown VBIOS
 
@@ -10,7 +10,7 @@ This local package includes the Blackwell `nvflashb.exe` release from https://gi
 
 Windows control panel combining NVIDIA laptop power control and telemetry, HP Victus platform controls, and optional mVolt profile import.
 
-[Download Prophecy 1.2.9 for Windows x64](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/download/v1.2.9/Prophecy-Power-Unlocker-1.2.9-win-x64.zip) · [Release notes and checksums](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/tag/v1.2.9)
+[Download Prophecy 1.3.0 for Windows x64](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/download/v1.3.0/Prophecy-Power-Unlocker-1.3.0-win-x64.zip) · [Release notes and checksums](https://github.com/bobshmo/Prophecy-Power-Unlocker/releases/tag/v1.3.0)
 
 ## Features
 

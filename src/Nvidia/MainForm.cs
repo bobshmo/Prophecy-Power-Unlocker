@@ -16,6 +16,7 @@ namespace NvpwrControlBlackwell
         private CompatibilityState _compat = new CompatibilityState();
         private TunerState _tuner = new TunerState();
         public bool OperationBusy { get { return _busy; } }
+        internal Func<bool>? CanRestartDriver;
         public void CloseForSuite() { _forceExit = true; Close(); }
         private bool _busy;
         private bool _loadingPowerTargets;
@@ -1344,7 +1345,7 @@ namespace NvpwrControlBlackwell
                 try { ov = await Task.Run(delegate { return _power.GetInstalledMaxOverrideTarget(); }); } catch { }
                 try { t = await Task.Run(delegate { return NvApiTuner.Probe(c.Profile != null && c.Profile.AllowMsvdd); }); } catch { }
                 _compat = c; if (t != null) _tuner = t;
-                PopulatePowerTargets(c.Profile,p.MaxW);
+                PopulatePowerTargets(c.Profile,p?.MaxW);
                 UpdateHeader(); UpdatePowerUi(p, ov); UpdateCompatibilityUi(); UpdateTunerUi();
                 SetStatus(c.Profile != null ? c.Profile.DisplayName + " — " + c.DriverVersion : T("unsupportedGpu"));
                 if ((_settings.CoreOffsetEnabled || _settings.MemoryOffsetEnabled) && _tuner != null)
@@ -2003,10 +2004,28 @@ namespace NvpwrControlBlackwell
 
         private async void RestartNvidiaAsync()
         {
-            if (_compat.Profile == null) return;
-            DialogResult q = MessageBox.Show(this, T("restartNvWarn"), "Prophecy Power Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (_compat.Profile == null || _busy || CanRestartDriver?.Invoke() == false) return;
+            DialogResult q = MessageBox.Show(this, "PPU will close before restarting the NVIDIA device to release its NVIDIA libraries. The screen may briefly go blank and GPU applications may close. Reopen PPU after the helper reports completion. Continue?", "Prophecy Power Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (q != DialogResult.Yes) return;
-            await RunOperationTask(delegate { return SystemProbe.RestartNvidiaDevice(_compat.GpuName); }, true);
+            _busy = true; _timer?.Stop(); _msiWatcher?.Stop(); UpdateWriteButtons();
+            try
+            {
+                // Let an already-dispatched telemetry call finish before saving and exiting.
+                for (int i = 0; i < 100 && _telemetryBusy; i++) await Task.Delay(50);
+                if (_telemetryBusy) throw new InvalidOperationException("Telemetry has not stopped. Driver restart canceled; retry once it finishes.");
+                string id = await Task.Run(() => SystemProbe.FindNvidiaDeviceInstanceId(_compat.GpuName));
+                SaveSettings();
+                using var helper = System.Diagnostics.Process.Start(DriverRestartHelper.StartOptions(Environment.ProcessId, id));
+                if (helper == null) throw new InvalidOperationException("Could not start the isolated restart helper.");
+                Environment.Exit(0); // Native modules must be unloaded before the helper resets the device.
+            }
+            catch (Exception ex)
+            {
+                _busy = false; UpdateWriteButtons();
+                if (_settings.TelemetryEnabled) _timer?.Start();
+                if (_settings.MsiAutoApply) _msiWatcher?.Start();
+                ShowResult(OperationResult.Fail(SafeError.Describe(ex)));
+            }
         }
 
         private void RebootNow()
@@ -2053,7 +2072,7 @@ namespace NvpwrControlBlackwell
             PowerState p = null; int? ov = null;
             try { p = await Task.Run(delegate { return _power.GetPowerState(); }); } catch { }
             try { ov = await Task.Run(delegate { return _power.GetInstalledMaxOverrideTarget(); }); } catch { }
-            _compat = c; PopulatePowerTargets(c.Profile,p.MaxW); UpdateHeader(); UpdatePowerUi(p, ov); UpdateCompatibilityUi(); UpdateWriteButtons();
+            _compat = c; PopulatePowerTargets(c.Profile,p?.MaxW); UpdateHeader(); UpdatePowerUi(p, ov); UpdateCompatibilityUi(); UpdateWriteButtons();
         }
 
         private bool ConfirmExperimental(int watts)
@@ -2365,7 +2384,7 @@ namespace NvpwrControlBlackwell
             d["metricPower"] = new string[] { "Мощность", "Power" }; d["metricTemp"] = new string[] { "Температура GPU", "GPU temperature" }; d["metricHotspot"] = new string[] { "Hotspot", "Hotspot" }; d["metricMemTemp"] = new string[] { "Температура памяти", "Memory temperature" }; d["metricUtil"] = new string[] { "Загрузка GPU", "GPU utilization" }; d["metricCore"] = new string[] { "Частота ядра", "Core clock" }; d["metricMem"] = new string[] { "Частота памяти", "Memory clock" }; d["metricCurrent"] = new string[] { "CURRENT", "CURRENT" }; d["metricMax"] = new string[] { "MAX", "MAX" };
             d["restartNv"] = new string[] { "Перезапустить NVIDIA device", "Restart NVIDIA device" };
             d["compatSection"] = new string[] { "РЕСОЛЬВЕРЫ И СОВМЕСТИМОСТЬ", "RESOLVERS & COMPATIBILITY" };
-            d["compatSectionSub"] = new string[] { "Неизвестный VBIOS автоматически проходит read-only ROM resolver; новый драйвер — pattern + semantic no-op validation. При неоднозначности запись блокируется.", "Unknown VBIOSes automatically run the read-only ROM resolver; new drivers use pattern + semantic no-op validation. Ambiguous results keep writes locked." };
+            d["compatSectionSub"] = new string[] { "Неизвестный VBIOS проверяется read-only ROM resolver; новый драйвер — pattern + read-only Board Power validation. При неоднозначности запись блокируется.", "Unknown VBIOSes use the read-only ROM resolver; new drivers use pattern + read-only Board Power validation. Ambiguous results keep writes locked." };
             d["compatActionsTitle"] = new string[] { "Проверка и резольв", "Validation & resolver" };
             d["compatReportTitle"] = new string[] { "Диагностический отчёт", "Diagnostic report" };
             d["resolverGpu"] = new string[] { "GPU / PCI ПРОФИЛЬ", "GPU / PCI PROFILE" };
@@ -2393,7 +2412,7 @@ namespace NvpwrControlBlackwell
             d["policyLocked"] = new string[] { "ПОЛИТИКА НЕСОГЛАСОВАНА — ЗАПИСЬ ЗАБЛОКИРОВАНА", "INCONSISTENT POLICY — WRITES LOCKED" };
             d["checking"] = new string[] { "Проверка GPU / драйвера / VBIOS…", "Checking GPU / driver / VBIOS…" }; d["resolvingVbios"] = new string[] { "Резолв VBIOS…", "Resolving VBIOS…" };
             d["resolveVbiosFirst"] = new string[] { "MAX заблокирован: сначала откройте Совместимость и выполните VBIOS resolver. Для неизвестного VBIOS программа может использовать nvflash read-only dump или выбранный ROM-файл.", "MAX is locked: open Compatibility and resolve the VBIOS first. For an unknown VBIOS the app can use an nvflash read-only dump or a selected ROM file." };
-            d["validateDriverFirst"] = new string[] { "CURRENT заблокирован: новый драйвер найден, но его RM transport ещё не прошёл semantic no-op проверку. Откройте Совместимость → Проверить новый драйвер.", "CURRENT is locked: a new driver candidate was found but its RM transport has not passed semantic no-op validation. Open Compatibility → Validate new driver." };
+            d["validateDriverFirst"] = new string[] { "CURRENT заблокирован: RM transport нового драйвера ещё не прошёл read-only Board Power проверку. Откройте Совместимость → Проверить новый драйвер.", "CURRENT is locked: the driver candidate has not passed read-only Board Power validation. Open Compatibility → Validate new driver." };
             d["selectRomTitle"] = new string[] { "Выберите дамп VBIOS", "Select a VBIOS dump" };
             d["compatSafetyText"] = new string[] { "Resolver работает fail-closed: точный GPU/PCI профиль + единственный совместимый VBIOS Power Budget + проверенный RM transport + согласованный CURRENT/MAX state. После SET выполняется readback; при ошибке CURRENT/MAX transaction откатывается, если это возможно.", "The resolver is fail-closed: exact GPU/PCI profile + one compatible VBIOS Power Budget + validated RM transport + coherent CURRENT/MAX state. Every SET is read back; CURRENT/MAX transactions roll back when possible on failure." };
             d["experimentalConfirm"] = new string[] { "{W} W для {GPU} не входит в физически проверенный эталонный диапазон этой сборки. Resolver подтверждает только путь управления, а не электрическую/тепловую устойчивость конкретного ноутбука. Продолжить?", "{W} W on {GPU} is outside this build's physically reference-validated range. The resolver validates the control path, not electrical/thermal stability of this specific laptop. Continue?" };

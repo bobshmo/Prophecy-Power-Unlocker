@@ -10,17 +10,45 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--probe-pawnio")
+        {
+            try
+            {
+                using var smu = new RyzenSmu();
+                bool initialized = smu.Initialize();
+                var info = new Dictionary<string, object?> { ["Initialized"] = initialized, ["BaseDirectory"] = AppContext.BaseDirectory };
+                foreach (var property in typeof(RyzenSmu).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                    if (property.CanRead && property.GetIndexParameters().Length == 0)
+                        try { info[property.Name] = Convert.ToString(property.GetValue(smu)); } catch { }
+                File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(info, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) { File.WriteAllText(args[1], ex.ToString()); }
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--restart-nvidia-helper")
+        {
+            NvpwrControlBlackwell.DriverRestartHelper.Run(args[1], args[2]);
+            return;
+        }
         if (args.Length == 1 && args[0] == "--self-test")
         {
+            NvpwrControlBlackwell.NvApiSession.TestImplementationSelection();
+            NvpwrControlBlackwell.TelemetryValidation.Test();
+            NvpwrControlBlackwell.NvmlTelemetry.TestAbi();
+            NvpwrControlBlackwell.PublicNvApiTelemetry.Test();
+            NvpwrControlBlackwell.ReadOnlyTransportValidation.Test();
+            NvpwrControlBlackwell.DriverRestartHelper.Test(); NvpwrControlBlackwell.SystemProbe.TestRestartResults(); HpGraphicsMux.Test(); Ada4050RomTests.Run();
+            NvpwrControlBlackwell.ScheduledTaskRemoval.Test();
             NvpwrControlBlackwell.DriverValidationGuard.Test();
             NvpwrControlBlackwell.F7ContributionReadback.Test(); NvpwrControlBlackwell.NvApiTuner.TestCurveControlMapping(); CpuCurveOptimizer.Test(); KrackanIgpuControl.Test(); AmdIgpuBackend.TestRanges(); SafeErrorTests.Run(); CurrentGpuPower.TestRouting(); HpPlatform.TestCurrentGuard(); GpuDetectionTests.Run(); Omen115RomTests.Run(); PcfRange.Test(); FirmwareTests.Run(); TppCalibrationTests.Run(); PcfGpuTesterTests.Run(); PcfBaselineTests.Run(); PcfControllerDiscoveryTests.Run(); PlatformPowerTransactionTests.Run(); GpuLoadVerificationTests.Run(); NvpwrControlBlackwell.MainForm.TestPowerTargetRetention();
             var good = new CpuSettings(54, 71, 54, 54, 54, 95);
             good.Validate();
             new CpuSettings(45, 45, 45, 45, 45, 100).Validate();
             new CpuSettings(71, 71, 71, 71, 71, 75).Validate();
+            new CpuSettings(80, 80, 80, 80, 80, 99).Validate();
             for (int field = 0; field < 6; field++)
             {
-                foreach (int bad in field == 5 ? new[] { 74, 101 } : new[] { 44, 72 })
+                foreach (int bad in field == 5 ? new[] { 74, 101 } : new[] { 44, 81 })
                 {
                     int[] values = { 54, 71, 54, 54, 54, 95 }; values[field] = bad;
                     bool rejected = false;
@@ -36,6 +64,20 @@ internal static class Program
         {
             File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(
                 NvpwrControlBlackwell.NvApiTuner.Probe(false),
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--read-telemetry")
+        {
+            File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(
+                NvpwrControlBlackwell.SystemProbe.GetTelemetry(),
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--probe-transport-readonly")
+        {
+            File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(
+                new NvpwrControlBlackwell.PowerBackend().ValidateDriverResolver(false),
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
             return;
         }
@@ -100,10 +142,10 @@ internal sealed class SmuPowerController : IDisposable
         int watts = settings.Stapm;
         int fastWatts = settings.Fast;
         settings.Validate();
-        if (watts is < 45 or > 71)
-            throw new ArgumentOutOfRangeException(nameof(watts), "CPU power must be 45–71 W.");
-        if (fastWatts is < 45 or > 71)
-            throw new ArgumentOutOfRangeException(nameof(fastWatts), "Fast PPT must be 45–71 W.");
+        if (watts is < 45 or > 80)
+            throw new ArgumentOutOfRangeException(nameof(watts), "CPU power must be 45–80 W.");
+        if (fastWatts is < 45 or > 80)
+            throw new ArgumentOutOfRangeException(nameof(fastWatts), "Fast PPT must be 45–80 W.");
 
         uint milliwatts = checked((uint)watts * 1000u);
         uint fastMilliwatts = checked((uint)fastWatts * 1000u);
@@ -133,8 +175,8 @@ internal sealed record CpuSettings(int Stapm, int Fast, int Slow, int ApuSlow, i
 {
     public void Validate()
     {
-        if (new[] { Stapm, Fast, Slow, ApuSlow, Skin }.Any(w => w is < 45 or > 71) || Temperature is < 75 or > 100)
-            throw new ArgumentOutOfRangeException(nameof(CpuSettings), "CPU limits must be 45–71 W and temperature 75–100 C.");
+        if (new[] { Stapm, Fast, Slow, ApuSlow, Skin }.Any(w => w is < 45 or > 80) || Temperature is < 75 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(CpuSettings), "CPU limits must be 45–80 W and temperature 75–100 C.");
     }
     public override string ToString() => $"STAPM {Stapm}, Fast {Fast}, Slow {Slow}, APU {ApuSlow}, Skin {Skin} W; {Temperature} C";
 }
@@ -173,7 +215,7 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         var cpuPanel = Card("CPU LIMITS", 24, 105, 438, 310);
         string[] labels = { "STAPM sustained (W)", "Fast PPT boost (W)", "Slow PPT (W)", "APU Slow (W)", "Skin power / 0x4A (W)", "Temperature limit (°C)" };
         int[] defaults = { 54, 71, 54, 54, 54, 95 };
-        for (int i = 0; i < 6; i++) Field(cpuPanel, labels[i], _cpu[i], 50 + i * 36, i == 5 ? 75 : 45, i == 5 ? 100 : 71, defaults[i]);
+        for (int i = 0; i < 6; i++) Field(cpuPanel, labels[i], _cpu[i], 50 + i * 36, i == 5 ? 75 : 45, i == 5 ? 100 : 80, defaults[i]);
         LabelAt(cpuPanel, "Each limit is independent; lower limits can bind first.", 16, 270, 410, 28, 9);
         var gpuPanel = Card("GPU / PLATFORM", 486, 105, 450, 310);
         LabelAt(gpuPanel,"ACTargetTPPLimit is on Compatibility",16,50,410,27);
@@ -196,10 +238,10 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         ButtonAt("Advanced GPU…", 794, 469, 142, async () => await Run(OpenAdvanced));
         _log.SetBounds(24, 526, 912, 138);
         _log.BackColor = Color.FromArgb(12, 14, 19); _log.ForeColor = Color.Gainsboro;
-        _log.Font = new Font("Consolas", 9); _log.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
+        _log.Font = new Font("Consolas", 9); _log.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
         Controls.Add(_log);
         AutoScroll = true;
-        AutoScrollMinSize = new Size(960, 900);
+        AutoScrollMinSize = new Size(960, 1090);
         var coPanel = Card("CPU CURVE OPTIMIZER", 24, 690, 912, 170);
         var co = new NumericUpDown
         {
@@ -211,16 +253,16 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
         var applyCo = new Button { Text = "Apply CPU CO", Location = new Point(370, 44), Width = 150, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
         var resetCo = new Button { Text = "Test / restore CPU CO (0)", Location = new Point(535, 44), Width = 230, Height = 34, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(32, 37, 47), ForeColor = Color.White };
         bool coSupported = KrackanIgpuControl.IsKrackan();
-        co.Enabled = applyCo.Enabled = false;
+        co.Enabled = applyCo.Enabled = coSupported;
         resetCo.Enabled = coSupported;
         coPanel.Controls.AddRange([co, applyCo, resetCo]);
-        applyCo.Tag = false;
+        applyCo.Tag = coSupported;
         resetCo.Tag = coSupported;
         _buttons.Add(applyCo); _buttons.Add(resetCo);
         LabelAt(coPanel, coSupported ?
             "Negative values shift the CPU curve down. CO steps are not millivolts. Stability requires workload testing." :
             "CPU CO is currently restricted to AMD Krackan family 26 model 96.", 16, 90, 870, 28, 9);
-        var coStatus = new Label { Text = "Test / restore zero to check firmware acceptance and enable offsets. Current firmware offset is unknown.",
+        var coStatus = new Label { Text = "Enter a requested CO offset. Firmware acceptance and stability must be checked. Current firmware offset is unknown.",
             ForeColor = Color.Gainsboro, AutoSize = false, Bounds = new Rectangle(16, 120, 870, 40) };
         coPanel.Controls.Add(coStatus);
         async Task SendCo(int value)
@@ -239,13 +281,17 @@ internal sealed class MainForm : Form { public bool OperationBusy => _busy;
                 catch (Exception error)
                 {
                     coStatus.Text = SafeError.Describe(error);
-                    if (value == 0) { co.Enabled = false; applyCo.Tag = false; }
+                    // A rejected neutral request must not disable testing other offsets.
                     throw;
                 }
             });
         }
         applyCo.Click += async (_, _) => await SendCo((int)co.Value);
         resetCo.Click += async (_, _) => { await SendCo(0); co.Value = 0; };
+        // Keep CO visible above the power controls in the embedded CPU page.
+        foreach (Control control in Controls)
+            if (control != coPanel && control.Top >= 105) control.Top += 190;
+        coPanel.Location = new Point(24, 105);
         _keep.CheckedChanged += (_, _) => { if (!_keep.Checked) { _timer.Stop(); _held = null; Log("CPU reapply stopped."); } };
         _timer.Tick += async (_, _) =>
         {

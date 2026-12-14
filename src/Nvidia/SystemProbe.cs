@@ -145,6 +145,7 @@ namespace NvpwrControlBlackwell
                 errors.Append("NVML: ").Append(SafeError.Describe(ex)).Append("; ");
             }
 
+            TelemetryValidation.Normalize(t, "NVML", errors);
             try
             {
                 NvApiTelemetry.Fill(t);
@@ -154,6 +155,7 @@ namespace NvpwrControlBlackwell
                 errors.Append("NVAPI: ").Append(SafeError.Describe(ex)).Append("; ");
             }
 
+            TelemetryValidation.Normalize(t, "NVAPI", errors);
             // Per-field fallback. An unsupported voltage/memory-temperature
             // query must not make power/clocks/temperature disappear.
             if (!t.PowerW.HasValue)
@@ -210,7 +212,8 @@ namespace NvpwrControlBlackwell
                 }
             }
 
-            t.Error = errors.ToString().Trim();
+            TelemetryValidation.Normalize(t, "nvidia-smi", errors);
+            t.Error = (errors.ToString() + t.Error).Trim();
             return t;
         }
 
@@ -312,8 +315,32 @@ namespace NvpwrControlBlackwell
             if (String.IsNullOrEmpty(id)) return OperationResult.Fail("NVIDIA PnP device was not found.");
             int rc;
             string result = RunProcess("pnputil.exe", "/restart-device \"" + id + "\"", 30000, out rc);
-            if (rc != 0) return OperationResult.Fail("pnputil restart failed: " + result.Trim());
-            return OperationResult.Ok("NVIDIA device restart requested.");
+            return InterpretRestartResult(rc, result);
+        }
+
+        internal static OperationResult InterpretRestartResult(int code, string output)
+        {
+            if (code == 0) return OperationResult.Ok("NVIDIA device restart completed. Driver telemetry may take a few seconds to reconnect.");
+            if (code == 3010 || code == 1641)
+                return new OperationResult { Success = true, RebootRequired = true,
+                    Message = code == 3010 ? "Windows accepted the NVIDIA restart, but requires a full Windows reboot to complete it (3010). Save your work and reboot when ready." :
+                    "Windows reports that a reboot has been initiated (1641)." };
+            string hint = code == 5 ? " Run PPU as administrator." : code == -999 ? " Restart timed out; the final device state is unknown. Check Device Manager before retrying." : "";
+            return OperationResult.Fail($"NVIDIA device restart failed (code {code}, 0x{unchecked((uint)code):X8}).{hint}\n{output.Trim()}");
+        }
+
+        internal static void TestRestartResults()
+        {
+            foreach (int code in new[] { 0, 3010, 1641 })
+            {
+                var result = InterpretRestartResult(code, "localized output");
+                if (!result.Success || result.RebootRequired != (code != 0)) throw new Exception("Restart success classification failed.");
+            }
+            foreach (int code in new[] { 5, 259, -999, 1 })
+            {
+                var result = InterpretRestartResult(code, "driver detail");
+                if (result.Success || !result.Message.Contains(code.ToString()) || !result.Message.Contains("driver detail")) throw new Exception("Restart failure diagnostics lost.");
+            }
         }
 
         public static OperationResult RebootWindowsNow()

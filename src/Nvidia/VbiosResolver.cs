@@ -8,6 +8,11 @@ namespace NvpwrControlBlackwell
     internal static class VbiosResolver
     {
         private static string CachePath => ResolverStateStore.CacheFile("vbios-resolver-cache-v3.txt");
+        // Diagnostic-only, process-local failed attempts. Never trusted as a
+        // successful resolution or persisted to the resolver cache.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, VbiosResolution> LastAttempts = new();
+        private static string AttemptKey(string profile, string vbios, string device) =>
+            (profile + "|" + vbios + "|" + device).ToUpperInvariant();
 
         private sealed class RomImage
         {
@@ -72,6 +77,8 @@ namespace NvpwrControlBlackwell
 
             VbiosResolution cached;
             if (TryLoadCache(profile.Id, vbios, deviceKey, out cached)) return cached;
+            if (LastAttempts.TryGetValue(AttemptKey(profile.Id, vbios, deviceKey), out VbiosResolution attempt) && !attempt.Resolved)
+                return attempt;
 
             r.Source = "unresolved";
             r.Reason = "Unknown VBIOS. The automatic read-only ROM resolver must validate this exact GPU/VBIOS before MAX writes are enabled.";
@@ -168,13 +175,42 @@ namespace NvpwrControlBlackwell
                 }
 
                 // Deduplicate candidates that share the same normalized shadow offset across mirror legacy images
-                HashSet<int> uniqueShadows = new HashSet<int>();
+                // Reviewed AD107 95.07.1C.00.18 uses 115 W DEFAULT and 140 W MAX.
+                // Search its structure; never import the supplied ROM's offsets or trust cache.
+                if (candidates.Count == 0 && profile.Id == "4050" && expectedDeviceId == 0x28A1 &&
+                    String.Equals(vbiosVersion, "95.07.1C.00.18", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (RomImage image in matchingImages)
+                    {
+                        int previousCount = candidates.Count;
+                        FindPowerCandidates(b, image, 140, candidates);
+                        if (candidates.Count == previousCount)
+                        {
+                            r.Reason = "Reviewed 4050 VBIOS is missing its 140 W record in a device-matched ROM image; MAX writes remain locked.";
+                            r.CandidateCount = candidates.Count;
+                            return r;
+                        }
+                    }
+                }
+
+                Dictionary<int,PowerCandidate> uniqueShadows = new Dictionary<int,PowerCandidate>();
                 List<PowerCandidate> dedupedCandidates = new List<PowerCandidate>();
                 foreach (PowerCandidate cand in candidates)
                 {
                     int shadowOffset = cand.MaxFieldOffset - cand.Image.Start;
-                    if (uniqueShadows.Add(shadowOffset))
+                    if (uniqueShadows.TryGetValue(shadowOffset, out PowerCandidate mirror))
                     {
+                        if (cand.Min != mirror.Min || cand.Default != mirror.Default || cand.Max != mirror.Max ||
+                            cand.BasePower != mirror.BasePower || cand.EntryIndex != mirror.EntryIndex ||
+                            cand.TableOffset-cand.Image.Start != mirror.TableOffset-mirror.Image.Start)
+                        {
+                            r.Reason="Device-matched ROM mirror power records disagree; MAX writes remain locked.";
+                            r.CandidateCount=candidates.Count;return r;
+                        }
+                    }
+                    else
+                    {
+                        uniqueShadows.Add(shadowOffset,cand);
                         dedupedCandidates.Add(cand);
                     }
                 }
@@ -183,7 +219,7 @@ namespace NvpwrControlBlackwell
                 r.CandidateCount = candidates.Count;
                 if (candidates.Count != 1)
                 {
-                    r.Reason = "Power Budget Board-Power MAX record was not unique for stock " +
+                    r.Reason = (candidates.Count == 0 ? "No qualifying Power Budget Board-Power MAX record was found for profile reference " : "Power Budget Board-Power MAX record was not unique for profile reference ") +
                                profile.StockPowerW.ToString(CultureInfo.InvariantCulture) + " W (matches=" +
                                candidates.Count.ToString(CultureInfo.InvariantCulture) +
                                ", matching legacy images=" + matchingImages.Count.ToString(CultureInfo.InvariantCulture) + ").";
@@ -242,6 +278,11 @@ namespace NvpwrControlBlackwell
             {
                 r.Reason = "VBIOS resolver error: " + SafeError.Describe(ex);
                 return r;
+            }
+            finally
+            {
+                if (profile != null)
+                    LastAttempts[AttemptKey(profile.Id, vbiosVersion, deviceKey)] = r;
             }
         }
 

@@ -66,7 +66,8 @@ internal static class TppCalibration
     {
         if(System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus!=System.Windows.Forms.PowerLineStatus.Online)throw new InvalidOperationException("Connect AC power before TPP calibration.");
         var telemetry=SystemProbe.GetTelemetry();
-        if(!telemetry.UtilizationPct.HasValue||telemetry.UtilizationPct>10)throw new InvalidOperationException("Close GPU workloads before TPP calibration (GPU must be below 10% load).");
+        string? idleError=TelemetryValidation.IdleError(telemetry.UtilizationPct,10,"TPP calibration");
+        if(idleError!=null)throw new InvalidOperationException(idleError);
         if(!telemetry.GpuTempC.HasValue||telemetry.GpuTempC>65)throw new InvalidOperationException("GPU temperature must be readable and below 65°C before calibration.");
         double cpuLoad=CpuLoadReader.Read();
         if(!CpuLoadAllowsCalibration(cpuLoad))throw new InvalidOperationException($"Close CPU workloads before TPP calibration (current load {cpuLoad:0.#}%; CPU must be below 25%).");

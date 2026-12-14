@@ -4,10 +4,12 @@ internal static class DriverValidationGuard
 {
     internal static int NoopTarget(uint? sourceF7Mw, double? liveMaxW)
     {
-        if (!sourceF7Mw.HasValue || sourceF7Mw.Value == 0 || sourceF7Mw.Value > 1_000_000 ||
-            !liveMaxW.HasValue || !double.IsFinite(liveMaxW.Value) || liveMaxW.Value <= 0 ||
-            liveMaxW.Value > 1000 || sourceF7Mw.Value > Math.Round(liveMaxW.Value * 1000) + 10)
-            throw new InvalidOperationException("A bounded source F7 contribution and live NVIDIA MAX are required for driver no-op validation. No request was inferred from the public power ceiling.");
+        if (!sourceF7Mw.HasValue || sourceF7Mw.Value == 0 || sourceF7Mw.Value > 1_000_000)
+            throw new InvalidOperationException("No valid active F7 source request was read; driver no-op validation cannot run. Public CURRENT/MAX was not substituted.");
+        if (!liveMaxW.HasValue || !double.IsFinite(liveMaxW.Value) || liveMaxW.Value <= 0 || liveMaxW.Value > 1000)
+            throw new InvalidOperationException("Live NVIDIA MAX is unavailable or invalid; driver no-op validation cannot run.");
+        if (sourceF7Mw.Value > Math.Round(liveMaxW.Value * 1000) + 10)
+            throw new InvalidOperationException($"Existing F7 request {sourceF7Mw.Value / 1000.0:0.###} W exceeds live NVIDIA MAX {liveMaxW.Value:0.###} W; no-op validation stopped without changing the request.");
         return checked((int)sourceF7Mw.Value);
     }
 

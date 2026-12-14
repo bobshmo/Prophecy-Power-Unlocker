@@ -115,40 +115,102 @@ namespace NvpwrControlBlackwell
             return SystemProbe.GetPowerState();
         }
 
-        public OperationResult ValidateDriverResolver()
+	public OperationResult ValidateDriverResolver(bool persistTrust = true)
+	{
+		CompatibilityState compatibilityState = CheckCompatibility();
+		if (compatibilityState.Profile == null)
+		{
+			return OperationResult.Fail("GPU detection failed: " + compatibilityState.Reason);
+		}
+		if (compatibilityState.Driver == null || !compatibilityState.Driver.CandidateFound)
+		{
+			return OperationResult.Fail("No unique NVIDIA RM transport candidate was found. " + ((compatibilityState.Driver != null) ? compatibilityState.Driver.Reason : ""));
+		}
+		if (compatibilityState.Driver.Trusted && persistTrust)
+		{
+			return OperationResult.Ok("Driver transport is already trusted: " + compatibilityState.Driver.Source + ".");
+		}
+		string text = TelemetryValidation.IdleError(SystemProbe.GetTelemetry().UtilizationPct, 20.0, "driver validation");
+		if (text != null)
+		{
+			return OperationResult.Fail(text);
+		}
+		PowerState powerState = GetPowerState();
+		if (!powerState.CurrentW.HasValue || !powerState.MaxW.HasValue)
+		{
+			return OperationResult.Fail("CURRENT/MAX public readback is unavailable; read-only validation cannot run.");
+		}
+		try
+		{
+			using (NvApiSession nvApiSession = new NvApiSession())
+			{
+				if (!nvApiSession.Open(out string error))
+				{
+					return OperationResult.Fail(error);
+				}
+				if (!string.Equals(nvApiSession.ImplHash, compatibilityState.ImplSha256, StringComparison.OrdinalIgnoreCase))
+				{
+					return OperationResult.Fail("Loaded NVIDIA implementation changed after resolver check.");
+				}
+				ReadOnlyTransportValidation.Board expected = ReadValidationBoard(nvApiSession);
+				ReadOnlyTransportValidation.Board board = ReadValidationTransport(nvApiSession, compatibilityState.Driver.TransportRva);
+				ReadOnlyTransportValidation.Match(expected, board, powerState);
+				ReadOnlyTransportValidation.Board actual = ReadValidationTransport(nvApiSession, compatibilityState.Driver.TransportRva);
+				ReadOnlyTransportValidation.Match(ReadValidationBoard(nvApiSession), actual, powerState);
+				ReadOnlyTransportValidation.Match(board, actual, powerState);
+			}
+			ReadOnlyTransportValidation.Stable(powerState, GetPowerState());
+			if (!string.Equals(SystemProbe.Sha256File(compatibilityState.KmdPath), compatibilityState.KmdSha256, StringComparison.OrdinalIgnoreCase))
+			{
+				return OperationResult.Fail("NVIDIA kernel driver changed during validation; trust was not saved.");
+			}
+			if (persistTrust)
+			{
+				DriverResolver.MarkTrusted(compatibilityState.Driver, "A630-read-only-v1");
+			}
+			AppLog.Write("Read-only A630 transport validation passed RVA 0x" + compatibilityState.Driver.TransportRva.ToString("X") + "; persisted=" + persistTrust);
+			return OperationResult.Ok("NVIDIA RM transport validated through repeated read-only A630 GETs, matching NVAPI Board Power data and unchanged CURRENT/MAX. No F7 override, HP mode or power setting was changed. " + (persistTrust ? "This exact driver/GPU identity is cached. " : "Trust cache was not modified. ") + "SET support is checked when an operation is requested; loaded power is unverified.");
+		}
+		catch (Exception error2)
+		{
+			return OperationResult.Fail("Read-only driver validation failed: " + SafeError.Describe(error2));
+		}
+	}
+
+        private static ReadOnlyTransportValidation.Board ReadValidationBoard(NvApiSession nv)
         {
-            CompatibilityState c = CheckCompatibility();
-            if (c.Profile == null) return OperationResult.Fail("GPU detection failed: " + c.Reason);
-            if (c.Driver == null || !c.Driver.CandidateFound)
-                return OperationResult.Fail("No unique NVIDIA RM transport candidate was found. " + (c.Driver != null ? c.Driver.Reason : ""));
-            if (c.Driver.Trusted)
-                return OperationResult.Ok("Driver transport is already trusted: " + c.Driver.Source + ".");
-
-            TelemetryState tele = SystemProbe.GetTelemetry();
-            if (tele.UtilizationPct.HasValue && tele.UtilizationPct.Value > 20.0)
-                return OperationResult.Fail("Close GPU workloads before driver validation. GPU utilization is " + tele.UtilizationPct.Value.ToString("0") + "%.");
-
-            PowerState before = GetPowerState();
-            if (!before.CurrentW.HasValue || !before.MaxW.HasValue)
-                return OperationResult.Fail("CURRENT/MAX public readback is unavailable; no-op validation cannot run.");
-
-            int currentMilliwatts;
-            try { currentMilliwatts = DriverValidationGuard.NoopTarget(F7ContributionReadback.Read(), before.MaxW); }
-            catch (InvalidOperationException ex) { return OperationResult.Fail(SafeError.Describe(ex)); }
-            OperationResult send = SendCurrentPrepared(c, currentMilliwatts, before);
-            if (!send.Success) return OperationResult.Fail("E633 CURRENT no-op validation failed: " + send.Message);
-
-            System.Threading.Thread.Sleep(700);
-            PowerState after = GetPowerState();
-            uint? sourceAfter = F7ContributionReadback.Read();
-            if (!after.MaxW.HasValue || Math.Abs(after.MaxW.Value - before.MaxW.Value) > 0.01 ||
-                !sourceAfter.HasValue || sourceAfter.Value != (uint)currentMilliwatts)
-                return OperationResult.Fail("E633 no-op could not verify the retained F7 source and NVIDIA MAX; writes remain locked. No rollback request was inferred from the public ceiling.");
-
-            DriverResolver.MarkTrusted(c.Driver);
-            AppLog.Write("Driver resolver validated transport RVA 0x" + c.Driver.TransportRva.ToString("X") + " for impl " + c.ImplSha256);
-            return OperationResult.Ok("New NVIDIA driver validated. E633 source F7 no-op and unchanged MAX readback passed. Future launches will trust this exact UMD/KMD hash pair. Loaded power remains unverified.");
+            var get = nv.GetGpuBuffer(A630Qi);
+            if (get == null) throw new InvalidOperationException("NVAPI Board Power GET is unavailable.");
+            var bytes = new byte[A630Size]; PutU32(bytes, 0, A630Version);
+            IntPtr p = Marshal.AllocHGlobal(bytes.Length);
+            try
+            {
+                Marshal.Copy(bytes, 0, p, bytes.Length);
+                int status = get(nv.Gpu, p);
+                if (status != 0) throw new InvalidOperationException("NVAPI A630 GET rc=" + status);
+                Marshal.Copy(p, bytes, 0, bytes.Length);
+                return ReadOnlyTransportValidation.Public(bytes);
+            }
+            finally { Marshal.FreeHGlobal(p); }
         }
+
+	private static ReadOnlyTransportValidation.Board ReadValidationTransport(NvApiSession nv, long rva)
+	{
+		byte[] array = ReadOnlyTransportValidation.Packet(nv.Gpu);
+		InternalTransportDelegate delegateForFunctionPointer = Marshal.GetDelegateForFunctionPointer<InternalTransportDelegate>(new IntPtr(((IntPtr)nv.ImplBase).ToInt64() + rva));
+		nint num = Marshal.AllocHGlobal(array.Length);
+		try
+		{
+			Marshal.Copy(array, 0, num, array.Length);
+			int status = delegateForFunctionPointer(117440582u, num, 1191280u, 0u, 1u, 0u, 0u);
+			Marshal.Copy(num, array, 0, array.Length);
+			return ReadOnlyTransportValidation.Transport(array, nv.Gpu, status);
+		}
+		finally
+		{
+			Marshal.FreeHGlobal(num);
+		}
+	}
 
         public OperationResult ResolveVbiosFromRom(string romPath)
         {
@@ -446,8 +508,8 @@ namespace NvpwrControlBlackwell
                 return OperationResult.Fail("Driver transport is not trusted. Validate the new driver first. " + (c.Driver != null ? c.Driver.Reason : ""));
 
             TelemetryState tele = SystemProbe.GetTelemetry();
-            if (tele.UtilizationPct.HasValue && tele.UtilizationPct.Value > 30.0)
-                return OperationResult.Fail("Change CURRENT while GPU is idle. Current GPU utilization is " + tele.UtilizationPct.Value.ToString("0") + "%.");
+            string idleError = TelemetryValidation.IdleError(tele.UtilizationPct, 30, "changing CURRENT");
+            if (idleError != null) return OperationResult.Fail(idleError);
 
             PowerState p = GetPowerState();
             if (!p.MaxW.HasValue) return OperationResult.Fail("Public NVIDIA Max Power Limit is unavailable.");
@@ -520,12 +582,8 @@ namespace NvpwrControlBlackwell
 
         public OperationResult RemoveAutostart()
         {
-            int rc;
-            string output = SystemProbe.RunProcess("schtasks.exe", "/Delete /F /TN \"" + TaskName + "\"", 30000, out rc);
-            if (rc != 0 && output.IndexOf("cannot find", StringComparison.OrdinalIgnoreCase) < 0 &&
-                output.IndexOf("не удается найти", StringComparison.OrdinalIgnoreCase) < 0 &&
-                output.IndexOf("не найден", StringComparison.OrdinalIgnoreCase) < 0)
-                return OperationResult.Fail("schtasks delete failed: " + output.Trim());
+            OperationResult removal = ScheduledTaskRemoval.Run(TaskName);
+            if (!removal.Success) return removal;
 
             try
             {
@@ -533,7 +591,7 @@ namespace NvpwrControlBlackwell
                 string f = Path.Combine(dir, "autostart-target.txt");
                 if (File.Exists(f)) File.Delete(f);
             }
-            catch { }
+            catch (Exception ex) { return OperationResult.Fail("Autostart task removed, but saved target cleanup failed: " + SafeError.Describe(ex)); }
             return OperationResult.Ok("Autostart removed.");
         }
 
@@ -656,6 +714,7 @@ namespace NvpwrControlBlackwell
                 w.WriteLine("KMD SHA256: " + c.KmdSha256);
                 w.WriteLine("Impl: " + c.ImplPath);
                 w.WriteLine("Impl SHA256: " + c.ImplSha256);
+                w.WriteLine("Application version: " + System.Windows.Forms.Application.ProductVersion);
                 w.WriteLine("CURRENT writes ready: " + c.CurrentWritesReady.ToString());
                 w.WriteLine("MAX writes ready: " + c.MaxWritesReady.ToString());
                 w.WriteLine("Driver resolver: " + (c.Driver != null ? c.Driver.Reason : "N/A"));
@@ -677,6 +736,17 @@ namespace NvpwrControlBlackwell
                                 "; base=" + c.VbiosResolver.RecordBaseMw.ToString());
                     w.WriteLine("Semantic score: " + c.VbiosResolver.SemanticScore.ToString() + "/100; confidence=" + (c.VbiosResolver.Confidence ?? ""));
                 }
+                try
+                {
+                    TelemetryState telemetry = SystemProbe.GetTelemetry();
+                    w.WriteLine("TELEMETRY SNAPSHOT (read-only)");
+                    w.WriteLine(System.Text.Json.JsonSerializer.Serialize(telemetry,
+                        new System.Text.Json.JsonSerializerOptions { IncludeFields = true, WriteIndented = true }));
+                    w.WriteLine("F7 SOURCE READBACK (read-only)");
+                    w.WriteLine(System.Text.Json.JsonSerializer.Serialize(F7ContributionReadback.ReadDetailed(),
+                        new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                }
+                catch (Exception ex) { w.WriteLine("Telemetry snapshot failed: " + SafeError.Describe(ex)); }
                 if (c.Policy != null)
                 {
                     w.WriteLine("Policy state: " + c.Policy.State);
@@ -761,47 +831,48 @@ namespace NvpwrControlBlackwell
             }
         }
 
-        private OperationResult SendE633(NvApiSession nv, long transportRva, int milliwatts, out int transportRc, out uint completion)
-        {
-            transportRc = -1;
-            completion = 0;
-            try
-            {
-                byte[] packet = new byte[PacketSize];
-                PutU32(packet, 0x30, unchecked((uint)nv.Gpu.ToInt64()));
-                PutU32(packet, 0x34, CmdE633);
-                PutU32(packet, 0x38 + 0x04, 1);
-                PutU32(packet, 0x38 + 0x2C, unchecked((uint)milliwatts));
-                packet[0x38 + 0x30] = 0xF7;
-
-                IntPtr fnPtr = new IntPtr(nv.ImplBase.ToInt64() + transportRva);
-                InternalTransportDelegate transport = (InternalTransportDelegate)Marshal.GetDelegateForFunctionPointer(fnPtr, typeof(InternalTransportDelegate));
-                IntPtr mem = Marshal.AllocHGlobal(PacketSize);
-                try
-                {
-                    Marshal.Copy(packet, 0, mem, PacketSize);
-                    transportRc = transport(ApiRmControl, mem, PacketSize, 0, 1, 0, 0);
-                    Marshal.Copy(mem, packet, 0, PacketSize);
-                    completion = U32(packet, 0x2C);
-                }
-                finally { Marshal.FreeHGlobal(mem); }
-
-                string diag = "transport=" + transportRc.ToString() + "; completion=0x" + completion.ToString("X8") + "; value=" + milliwatts.ToString();
-                AppLog.Write("E633 " + diag);
-
-                if (transportRc != 0 || completion != 1)
-                {
-                    if (completion == 0xFFFFEFE5)
-                        return OperationResult.Fail("NVIDIA RM rejected E633 (0xFFFFEFE5). Close GPU workloads, wait a few seconds, and retry while GPU is idle.");
-                    return OperationResult.Fail("E633 was not confirmed successful: " + diag);
-                }
-                return OperationResult.Ok(diag);
-            }
-            catch (Exception ex)
-            {
-                return OperationResult.Fail("E633 transport exception: " + SafeError.Describe(ex));
-            }
-        }
+	private OperationResult SendE633(NvApiSession nv, long transportRva, int milliwatts, out int transportRc, out uint completion)
+	{
+		transportRc = -1;
+		completion = 0u;
+		try
+		{
+			byte[] array = new byte[1191280];
+			PutU32(array, 48, (uint)((IntPtr)nv.Gpu).ToInt64());
+			PutU32(array, 52, 545318451u);
+			PutU32(array, 60, 1u);
+			PutU32(array, 100, (uint)milliwatts);
+			array[104] = 247;
+			InternalTransportDelegate internalTransportDelegate = (InternalTransportDelegate)Marshal.GetDelegateForFunctionPointer(new IntPtr(((IntPtr)nv.ImplBase).ToInt64() + transportRva), typeof(InternalTransportDelegate));
+			nint num = Marshal.AllocHGlobal(1191280);
+			try
+			{
+				Marshal.Copy(array, 0, num, 1191280);
+				transportRc = internalTransportDelegate(117440582u, num, 1191280u, 0u, 1u, 0u, 0u);
+				Marshal.Copy(num, array, 0, 1191280);
+				completion = U32(array, 44);
+			}
+			finally
+			{
+				Marshal.FreeHGlobal(num);
+			}
+			string text = "transport=" + transportRc + "; completion=0x" + completion.ToString("X8") + "; value=" + milliwatts;
+			AppLog.Write("E633 " + text);
+			if (transportRc != 0 || completion != 1)
+			{
+				if (completion == 4294963173u)
+				{
+					return OperationResult.Fail("NVIDIA RM rejected E633 (0xFFFFEFE5). Close GPU workloads, wait a few seconds, and retry while GPU is idle.");
+				}
+				return OperationResult.Fail("E633 was not confirmed successful: " + text);
+			}
+			return OperationResult.Ok(text);
+		}
+		catch (Exception error)
+		{
+			return OperationResult.Fail("E633 transport exception: " + SafeError.Describe(error));
+		}
+	}
 
         private static byte[] BuildOverride(int watts, int shadowOffset)
         {

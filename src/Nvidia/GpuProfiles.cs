@@ -121,6 +121,13 @@ namespace NvpwrControlBlackwell
 
         private static GpuProfile DeviceVariant(GpuProfile p,string pnpId)
         {
+            // Reviewed HP 8BD4 / AD107 ROM: 5/80/120 W, base 75 W.
+            // This adds a structural search target, never a trusted offset.
+            if(p.Id=="4050"&&ParseHexToken(pnpId,"DEV_",4)==0x28A1&&ParseHexTokenUInt(pnpId,"SUBSYS_",8)==0x8BD4103C)
+                return new GpuProfile {Id=p.Id,Match=p.Match,Aliases=p.Aliases,
+                    DisplayName=p.DisplayName+" (HP 8BD4)",MinPowerW=p.MinPowerW,StockPowerW=p.StockPowerW,
+                    MaxPowerW=p.MaxPowerW,ReferenceValidatedW=p.ReferenceValidatedW,AllowMsvdd=p.AllowMsvdd,
+                    AlternativeStockWatts=new[]{95,105,120},KnownDeviceIds=new[]{0x28A1}};
             // HP OMEN board 8E71 / DEV_2F58: supplied ROM has one matching
             // Blackwell board-power record (5/80/115 W, base 100 W).
             // Keep this variant scoped to the reviewed board, not every 5070 Ti.

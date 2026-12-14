@@ -9,12 +9,13 @@ internal sealed class SuiteForm : Form
     private readonly NvpwrControlBlackwell.MainForm _nvidia;
     private readonly MvoltPanel _mvolt = new();
     private readonly AmdIgpuPanel _amdIgpu = new();
+    private readonly GraphicsMuxPanel _mux;
     private bool _fanBusy, _updatingFan;
     public SuiteForm(string? captureDirectory = null)
     {
         _victus = new MainForm(quietPreview: captureDirectory != null);
         _nvidia = new NvpwrControlBlackwell.MainForm(preview: captureDirectory != null);
-        Text = "Prophecy Power Unlocker";
+        Text = "Prophecy Power Unlocker 1.3.0";
         ClientSize = new Size(1380, 970); MinimumSize = new Size(1050, 820);
         StartPosition = FormStartPosition.CenterScreen;
         _nvidia.TopLevel=false; _nvidia.FormBorderStyle=FormBorderStyle.None; _nvidia.Dock=DockStyle.Fill; Controls.Add(_nvidia);
@@ -59,10 +60,15 @@ internal sealed class SuiteForm : Form
             _victus.TopLevel=false; _victus.FormBorderStyle=FormBorderStyle.None;
             _nvidia.AddUnifiedPage("victus","CPU / HP",_victus); _victus.Show();
         }
+        _mux = new GraphicsMuxPanel(captureDirectory != null, () => _fanBusy || _victus.OperationBusy || _nvidia.OperationBusy || _amdIgpu.Busy || _mvolt.Busy);
+        _nvidia.AddUnifiedPage("graphics", "Graphics", _mux);
+        _nvidia.CanRestartDriver = () => !_mux.Busy && !_fanBusy && !_victus.OperationBusy && !_amdIgpu.Busy && !_mvolt.Busy;
         _nvidia.AddUnifiedPage("amdIgpu", "AMD iGPU", _amdIgpu);
         _nvidia.AddUnifiedPage("profiles","Profiles",_mvolt);
         _victus.OpenNvidiaRequested+=()=>_nvidia.SelectUnifiedPage("power");
         _nvidia.Show();
+        if (captureDirectory == null && HpPlatform.IsVictus)
+            Shown += (_, _) => _nvidia.SelectUnifiedPage("victus");
         if(captureDirectory==null)Shown+=async(_,_)=>{
             while(_nvidia.OperationBusy)await Task.Delay(200);
             await _nvidia.DetectPcfAsync();
@@ -70,7 +76,7 @@ internal sealed class SuiteForm : Form
         if (captureDirectory != null) Shown += async (_, _) =>
         {
             Directory.CreateDirectory(captureDirectory);
-            string[] pages={"power","tuning","telemetry","compatibility","victus","amdIgpu","profiles"};
+            string[] pages={"power","tuning","telemetry","compatibility","victus","amdIgpu","profiles","graphics"};
             for (int i = 0; i < pages.Length; i++)
             {
                 _nvidia.SelectUnifiedPage(pages[i]); await Task.Delay(200);
@@ -94,7 +100,7 @@ internal sealed class SuiteForm : Form
         };
         FormClosing += (_, e) =>
         {
-            if (_amdIgpu.Busy || _fanBusy || _mvolt.Busy || _victus.OperationBusy || _nvidia.OperationBusy) { e.Cancel = true; return; }
+            if (_mux.Busy || _amdIgpu.Busy || _fanBusy || _mvolt.Busy || _victus.OperationBusy || _nvidia.OperationBusy) { e.Cancel = true; return; }
             _nvidia.CloseForSuite(); _victus.Close();
         };
     }

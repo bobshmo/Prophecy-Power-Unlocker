@@ -145,8 +145,12 @@ namespace NvpwrControlBlackwell
                 {
                     string error;
                     if (!nv.Open(out error))
+                    {
+                        t.Error += "NVAPI: " + error + "; ";
                         return;
+                    }
 
+                    PublicNvApiTelemetry.Fill(nv, t);
                     TryVoltage(nv, t);
                     TryExtendedThermals(nv, t);
                 }

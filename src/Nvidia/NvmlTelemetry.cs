@@ -71,6 +71,12 @@ namespace NvpwrControlBlackwell
         }
 
         private static readonly object Sync = new object();
+        internal static void TestAbi()
+        {
+            if (Marshal.SizeOf<NvmlUtilization>() != 8 || Marshal.OffsetOf<NvmlUtilization>(nameof(NvmlUtilization.memory)).ToInt32() != 4 ||
+                Marshal.SizeOf<NvmlFieldValue>() != 40 || Marshal.OffsetOf<NvmlFieldValue>(nameof(NvmlFieldValue.value)).ToInt32() != 32)
+                throw new InvalidOperationException("NVML x64 telemetry ABI layout mismatch.");
+        }
         private static bool _attempted;
         private static bool _ready;
         private static string _error = "";
@@ -232,9 +238,9 @@ namespace NvpwrControlBlackwell
                 if (f.valueType == 4)
                     return f.value.sllVal;
 
-                // A number of NVIDIA drivers report integer sensor fields
-                // with the union populated even when a newer type enum is used.
-                if (f.value.uiVal != 0)
+                // Windows C unsigned long is 32 bits. Unknown enum values
+                // must not reinterpret an unrelated union member as a sensor.
+                if (f.valueType == 2)
                     return f.value.uiVal;
 
                 return null;
